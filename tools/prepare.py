@@ -288,17 +288,53 @@ for e in E:
   if e['type']=='node' and tag(e,'natural')=='tree':
     x,z=float(X(e['lon'])),float(Z(e['lat']))
     if dR[ij(x,z)]>1.5:tree(x,z,int(rng.choice([0,0,1,2])),rng.uniform(.8,1.2))
-for p,_ in parks:
-  a,b,c,d=p.bounds;S.prepare(p)
-  for _ in range(int(min(600,p.area/75))):
-    x,z=rng.uniform(a,c),rng.uniform(b,d)
-    if p.contains(Point(x,z)):tree(x,z,int(rng.choice([0,0,0,1,2,2,3])),rng.uniform(.7,1.25))
-cx=rng.uniform(-HALF,HALF,(60000,2));c=0
-for x,z in cx:
+# every tree the satellite height map sees (Meta / World Resources Institute, 1 m canopy height): crown tops become trees of that height
+CH=np.load('raw/sat_chm.npz');ch=CH['a'];ch=(ch[0] if ch.ndim==3 else ch).astype('float32');ta=CH['t'];ch[~np.isfinite(ch)|(ch>40)]=0
+sm=nd.gaussian_filter(ch,.8);pk=((sm==nd.maximum_filter(sm,5))&(sm>2.2)&(sm<6))|((sm==nd.maximum_filter(sm,7))&(sm>=6))
+r_,c_=np.nonzero(pk);hh=np.maximum(sm[r_,c_],ch[r_,c_]*.9);mx=ta[2]+(c_+.5)*ta[0];my=ta[5]+(r_+.5)*ta[4];tx=X(np.degrees(mx/6378137));tz=Z(np.degrees(2*np.arctan(np.exp(my/6378137))-math.pi/2))
+bad_=(mB|mR|mV).astype(bool);dd,(ir,ic)=nd.distance_transform_edt(bad_,return_indices=True);dd*=2 # crowns hang over walls and lanes: the trunk goes to the nearest free ground
+TH=[8.5,11,8,9.5];n0=len(TR);kp=0
+for x,z,h in sorted(zip(tx,tz,hh),key=lambda q:-q[2]):
+  if abs(x)>2990 or abs(z)>2990:continue
   i=ij(x,z)
-  if dO[i]>2.4 and not aeroM[i] and not mP[i]:
-    dn=den[i]/255
-    if rng.random()<(.11 if dn>.25 else .16):tree(x,z,int(rng.choice([0,0,0,0,1,2,3,4,4])),rng.uniform(.55,1.2))
+  if dd[i]>5 or (aeroM[i] and h<4):continue
+  if dd[i]>0:x=ic[i]*2-3071+rng.uniform(-.5,.5);z=ir[i]*2-3071+rng.uniform(-.5,.5)
+  if h<3 and rng.random()<.35:tree(x,z,4,rng.uniform(1.1,1.7));continue
+  k=1 if h>9 and rng.random()<.35 else int(rng.choice([0,0,0,0,0,2,2,3 if h>6 else 0]));tree(x,z,k,max(.34,h/TH[k]*rng.uniform(.97,1.08)))
+log('trees from canopy map',len(TR)-n0,'peaks',len(hh))
+# low scrub on open ground, denser where the satellite sees green
+q=lambda n:(lambda z:(z['a'].astype('float32'),z['t']))(np.load(f'raw/sat_{n}.npz'))
+import rasterio.warp as rw
+def togrid(a,t,n=1024):
+  a=a if a.ndim==3 else a[None];o=np.zeros((len(a),n,n),'float32');c=6144/n
+  dst=rasterio_affine(c/MX,0,LON-3072/MX,0,-c/MZ,LAT+3072/MZ);rw.reproject(a,o,src_transform=rasterio_affine(*t[:6]),src_crs='EPSG:32643',dst_transform=dst,dst_crs='EPSG:4326',resampling=rw.Resampling.cubic);return o
+from affine import Affine as rasterio_affine
+(b8,t8),(b4,_)=q('B08'),q('B04');nir=togrid(b8,t8)[0];red=togrid(b4,t8)[0];ndvi=np.clip((nir-red)/np.maximum(nir+red,1),-.2,.9)
+T3,t3=q('TCI');rgb=togrid(T3,t3).clip(0,255);sat=nd.gaussian_filter(rgb,(0,1,1));gd=ndvi;print('ndvi pct',np.percentile(ndvi,[5,25,50,75,95,99]).round(2),'rgb median',np.median(rgb,(1,2)))
+lum=sat.mean(0);med_=np.median(lum);warm=(sat[0]-sat[2])/np.maximum(lum,1);im=np.stack([np.clip(lum/med_*.5,0,1)*255,np.clip((ndvi-.05)/.6,0,1)*255,np.clip(.5+(warm-np.median(warm))*1.2,0,1)*255],-1).astype('uint8');Image.fromarray(im).save('data/colour.jpg',quality=90,subsampling=0)
+for x,z in rng.uniform(-HALF,HALF,(60000,2)):
+  i=ij(x,z)
+  if dO[i]>2.4 and not aeroM[i] and rng.random()<max(0,gd[i[0]//3 if 0 else int(i[0]*1024/S2),int(i[1]*1024/S2)]-.12)*.9:tree(x,z,4,rng.uniform(.5,1.2))
+# gates and speed limits mapped in OpenStreetMap
+GX_=json.load(open('raw/gates.json'))['elements'];GT=[];SG=[];wid={}
+allw=[w for w in W if not w['fly']];wt=STRtree([w['g'] for w in allw])
+for e in GX_:
+  if e['type']=='node' and e['tags'].get('barrier')=='gate':
+    x,z=float(X(e['lon'])),float(Z(e['lat']));j=int(wt.nearest(Point(x,z)));w=allw[j];g=w['g']
+    if abs(x)>2980 or abs(z)>2980:continue
+    s=g.project(Point(x,z));p=g.interpolate(s);on=p.distance(Point(x,z))<w['w']/2+1;a=g.interpolate(max(0,s-1));b=g.interpolate(min(g.length,s+1));h=math.atan2(b.x-a.x,b.y-a.y)
+    if on:GT.append([di([p.x])[0],di([p.y])[0],int(h*100),int((w['w']/2+.45)*10)])
+    else:GT.append([di([x])[0],di([z])[0],int(math.atan2(p.x-x,p.y-z)*100),22])
+  if e['type']=='way' and e['tags'].get('maxspeed','').split()[0:1] and e['tags']['maxspeed'].split()[0].isdigit():wid[e['id']]=int(e['tags']['maxspeed'].split()[0])
+for e in E:
+  if e['type']=='way' and e['id'] in wid:
+    g=LineString(pts(e)).intersection(WORLD)
+    for l in lines(g):
+      if l.length<40:continue
+      p0=l.interpolate(20);w=named[int(dl.nearest(p0))]
+      s=w['g'].project(p0);p=w['g'].interpolate(s);a=w['g'].interpolate(max(0,s-1));b=w['g'].interpolate(min(w['g'].length,s+1));L_=math.hypot(b.x-a.x,b.y-a.y) or 1;dx,dz=(b.x-a.x)/L_,(b.y-a.y)/L_;o=w['w']/2+.7;x,z=p.x+dz*o,p.y-dx*o
+      if abs(x)<2980 and abs(z)<2980 and not mB[ij(x,z)] and rt.query(Point(x,z).buffer(.2),predicate='intersects').size==0:SG.append([int(x*10),int(z*10),int(math.atan2(dx,dz)*100),wid[e['id']]])
+log('gates',len(GT),'speed signs',len(SG))
 def along(g,step,off,jit=0):
   L=g.length
   for s in np.arange(step*.5,L,step):
@@ -337,6 +373,7 @@ def freeof(P):
   bad=set(cl.query(S.points(P),predicate='intersects')[0]);return [i not in bad for i in range(len(P))]
 ok=freeof([(l[0]/10,l[1]/10) for l in LM]);LM=[l for l,o in zip(LM,ok) if o or l[4]]
 ok=freeof([(t[0]/10,t[1]/10) for t in TR]);TR=[t for t,o in zip(TR,ok) if o]
+gp=[[(g[0]/10-math.cos(g[2]/100)*g[3]/10*s,g[1]/10+math.sin(g[2]/100)*g[3]/10*s) for s in(-1,1)] for g in GT];n_=len(GT);GT=[g for g,p in zip(GT,gp) if all(freeof(p)) and not any(mB[ij(*q)] for q in p)];log('gates kept',len(GT),'of',n_)
 Q=[]
 for c in PC:
   P=[(c[i]/10,c[i+1]/10) for i in range(0,len(c),2)];ch=[]
@@ -394,7 +431,7 @@ used=sorted({i for w in W for i in w['ids']});ren={a:b for b,a in enumerate(used
 kindI={0:0}
 json.dump(dict(half=HALF,lat=LAT,lon=LON,mx=MX,mz=MZ,step=50,grid=[int(round(v*100)) for v in HG.ravel()],nodes=di(N[used]),elev=[[ren[i],int(el[i]*100)] for i in used if el[i]>.01],
  ways=[[w['c'],int(round(w['w']*10)),w['ow'],w['br'],1 if w['fly'] else 0,w['n'] or ('NH 52' if w['ref']=='NH52' else ''),*[ren[i] for i in w['ids']]] for w in W],
- walls=WL,rail=RY,aero=AP,river=RV,lamps=LM,poles=PC,parked=PK,marks=LMK,areas=AR),open('data/map.json','w'),default=int,separators=(',',':'),ensure_ascii=False)
+ walls=WL,rail=RY,aero=AP,river=RV,lamps=LM,poles=PC,parked=PK,marks=LMK,areas=AR,gates=GT,limits=SG),open('data/map.json','w'),default=int,separators=(',',':'),ensure_ascii=False)
 def rec(p,a):
   with open(p,'w') as f:f.write('[\n'+',\n'.join(json.dumps(x,default=int,separators=(',',':'),ensure_ascii=False) for x in a)+'\n]')
 def dl_(o):

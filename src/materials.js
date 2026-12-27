@@ -1,9 +1,13 @@
 // Every surface in the city: facade tiles painted here on canvas, plus shaders added to three.js standard materials.
 import * as THREE from 'three';
-export const U = { night: { value: 0 }, time: { value: 0 }, eye: { value: new THREE.Vector3() }, wet: { value: 0 } };
+export const U = { night: { value: 0 }, time: { value: 0 }, eye: { value: new THREE.Vector3() }, wet: { value: 0 }, sunD: { value: new THREE.Vector3(0, 1, 0) }, sunC: { value: new THREE.Color() }, skyT: { value: new THREE.Color() }, skyH: { value: new THREE.Color() } };
+// matte surfaces: light from the sky without the costly reflection lookups
+export const AMB = 'irradiance+=3.14159*mix(uSkyH,mix(uSkyH,uSkyT,.45),clamp(.5+.5*inverseTransformDirection(geometryNormal,viewMatrix).y,0.,1.));';
+export const ambient = s => { s.uniforms.uSkyT = U.skyT; s.uniforms.uSkyH = U.skyH; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSkyT,uSkyH;').replace('#include <lights_fragment_maps>', AMB); };
 const load = (f, srgb) => { const t = new THREE.TextureLoader().load(new URL('../tex/' + f, import.meta.url).href); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
 export const tex = {}; for (const n of ['asphalt', 'sand', 'grass', 'paver', 'concrete']) { tex[n] = load(n + '.jpg', true); tex[n + 'N'] = load(n + '_n.jpg'); }
 export const groundMap = new THREE.TextureLoader().load(new URL('../data/ground.png', import.meta.url).href); groundMap.flipY = false; groundMap.generateMipmaps = false; groundMap.minFilter = THREE.LinearFilter;
+export const colourMap = new THREE.TextureLoader().load(new URL('../data/colour.jpg', import.meta.url).href); colourMap.flipY = false; // from Sentinel-2: brightness, greenness, warmth
 // tiling smooth noise
 const noise = (() => { const n = 128, d = new Uint8Array(n * n * 4), lat = [8, 16, 32, 64].map(k => Float32Array.from({ length: k * k }, Math.random)); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) for (let c = 0; c < 4; c++) { let v = 0, a = .5; [8, 16, 32, 64].forEach((k, q) => { const L = lat[q], u = x / n * k, w = y / n * k, i = u | 0, j = w | 0, f = u - i, g = w - j, s = f * f * (3 - 2 * f), t = g * g * (3 - 2 * g), P = (a, b) => L[((b + c * 3) % k) * k + (a + c * 5) % k]; v += a * ((P(i, j) * (1 - s) + P(i + 1, j) * s) * (1 - t) + (P(i, j + 1) * (1 - s) + P(i + 1, j + 1) * s) * t); a *= .5; }); d[(y * n + x) * 4 + c] = v / .9375 * 255; } const t = new THREE.DataTexture(d, n, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; })();
 export { noise };
@@ -35,11 +39,11 @@ function facade() {
   const T = d => { const t = new THREE.DataArrayTexture(d, S, S, LAYERS); t.format = THREE.RGBAFormat; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true; return t; }; return [T(col), T(mask)];
 }
 // ---------- helper: adds code to a standard material
-function patch(opt, o) {
-  const m = new THREE.MeshStandardMaterial(opt); m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { uNight: U.night, uTime: U.time, uNoise: { value: noise } }, o.uniforms || {});
+function patch({ roughness, envMapIntensity, ...opt }, o) {
+  const m = new THREE.MeshLambertMaterial(opt); m.onBeforeCompile = s => {
+    Object.assign(s.uniforms, { uNight: U.night, uTime: U.time, uNoise: { value: noise } }, o.uniforms || {}); ambient(s);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;${o.vhead || ''}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${o.vert || ''}`).replace('#include <project_vertex>', `#include <project_vertex>\n#ifdef USE_INSTANCING\n vW=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;\n#else\n vW=(modelMatrix*vec4(transformed,1.)).xyz;\n#endif`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;uniform float uNight,uTime;uniform sampler2D uNoise;float gRough,gGlow;vec3 gN;vec3 gEm;\n#define N2(p) texture2D(uNoise,p)\n${o.head || ''}`).replace('#include <map_fragment>', `gRough=roughness;gN=vec3(0.);gEm=vec3(0.);\n${o.frag || ''}`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor=clamp(gRough,.04,1.);').replace('#include <normal_fragment_maps>', `if(dot(gN,gN)>0.)normal=normalize(normal+(viewMatrix*vec4(gN,0.)).xyz);`).replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=gEm;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;uniform float uNight,uTime;uniform sampler2D uNoise;float gRough,gGlow;vec3 gN;vec3 gEm;\n#define N2(p) texture2D(uNoise,p)\n${o.head || ''}`).replace('#include <map_fragment>', `gRough=1.;gN=vec3(0.);gEm=vec3(0.);\n${o.frag || ''}`).replace('#include <normal_fragment_maps>', `if(dot(gN,gN)>0.)normal=normalize(normal+(viewMatrix*vec4(gN,0.)).xyz);`).replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=gEm;');
   }; m.customProgramCacheKey = () => o.key; return m;
 }
 const HASH = `uint hh(uint s,uint e,uint b,uint f){uint a=(s*0x9E3779B1u)^(e*0x85EBCA6Bu+b*0xC2B2AE35u+f*0x27D4EB2Fu);a^=a>>15;a*=0x2C1B3C6Du;a^=a>>12;return a;}
@@ -52,9 +56,9 @@ if(e==0){if(f==0&&b==(nb>>1))return 9;if(f>0&&r<6)return 3;if(r<12)return 1;retu
 return r<5?1:r<8?2:0;}`;
 export function buildingMaterial() {
   const [a, b] = facade();
-  return patch({ roughness: .88, envMapIntensity: .9 }, { key: 'bld', uniforms: { tA: { value: a }, tM: { value: b }, tC: { value: tex.concrete } },
-    vhead: 'attribute vec2 aU;attribute vec4 aB,aC;varying vec2 vU;flat varying vec4 vB,vC;', vert: 'vU=aU;vB=aB;vC=aC;',
-    head: `precision highp sampler2DArray;uniform sampler2DArray tA,tM;uniform sampler2D tC;varying vec2 vU;flat varying vec4 vB,vC;${HASH}`,
+  return patch({ roughness: .88, envMapIntensity: .9 }, { key: 'bld', uniforms: { tA: { value: a }, tM: { value: b }, tC: { value: tex.concrete }, uSunD: U.sunD, uSunC: U.sunC },
+    vhead: 'attribute vec2 aU;attribute vec4 aB,aC;varying vec3 vNw;varying vec2 vU;flat varying vec4 vB,vC;', vert: 'vU=aU;vB=aB;vC=aC;vNw=normal;',
+    head: `varying vec3 vNw;uniform vec3 uSunD,uSunC;precision highp sampler2DArray;uniform sampler2DArray tA,tM;uniform sampler2D tC;varying vec2 vU;flat varying vec4 vB,vC;${HASH}`,
     frag: `uint seed=uint(vB.x+.5)+uint(vB.y+.5)*256u;int ty=int(vB.z+.5),ew=int(vB.w+.5),ed=ew>>4,nb=ew&15;vec3 pc=pow(vC.rgb/255.,vec3(2.2));
 vec4 nz=N2(vW.xz*.013+vW.y*.021);
 if(ew==255){float g=N2(vU*.09).r;vec3 c=texture2D(tC,vU*.8).rgb;diffuseColor.rgb=mix(vec3(.50,.47,.43),vec3(.72,.68,.62),g)*(.55+c.g*2.6)*(ty==3?vec3(.86,.92,.97):mix(vec3(1.),pc*1.25,.3));gRough=.95;}
@@ -66,14 +70,16 @@ vec3 wall=pc*(.80+grime*1.05)*mix(1.,.72,run)*mix(.84,1.05,nz.r);
 float low=1.-smoothstep(0.,.5,vU.y);wall=mix(wall,wall*vec3(.66,.58,.5),low*.7);
 diffuseColor.rgb=mix(t.rgb,t.rgb*wall,t.a);gRough=mix(.9,.07,m.r);
 uint w=hh(seed,uint(ed)+40u,uint(cell.x),uint(cell.y));float on=step(float(w&255u)/255.,m.g>.5&&m.r<.5?.85:.34);vec3 lamp=(w>>9&3u)==0u?vec3(.75,.88,1.):vec3(1.,.72,.4);
-gEm=lamp*on*uNight*m.g*(m.r<.5?t.rgb*2.2+.05:vec3(.55));gEm*=.35+.65*float(w>>12&7u)/7.;}` });
+gEm=lamp*on*uNight*m.g*(m.r<.5?t.rgb*2.2+.05:vec3(.55));gEm*=.35+.65*float(w>>12&7u)/7.;
+if(m.r>.3){vec3 V=normalize(vW-cameraPosition),R=reflect(V,vNw);float F=.07+.93*pow(1.-clamp(-dot(V,vNw),0.,1.),5.);gEm+=m.r*(mix(uSkyH,uSkyT,clamp(R.y*1.4,0.,1.))*1.6*F+uSunC*pow(max(dot(R,uSunD),0.),220.)*1.2);}}` });
 }
 export function roadMaterial() {
   return patch({ roughness: .93, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { key: 'road', uniforms: { tA: { value: tex.asphalt }, tN: { value: tex.asphaltN }, tS: { value: tex.sand }, tC: { value: tex.concrete }, uWet: U.wet }, vhead: 'attribute vec2 aU;attribute vec4 aR;varying vec2 vU;varying vec4 vR;', vert: 'vU=aU;vR=aR;',
     head: 'uniform sampler2D tA,tN,tS,tC;uniform float uWet;varying vec2 vU;varying vec4 vR;float ln(float d,float w){float a=fwidth(d);return(1.-smoothstep(w-a*.5,w+a,abs(d)))*min(1.,w*2./a);}',
     frag: `vec2 p=vW.xz;float hw=vR.x/10.,ac=abs(vU.y),cl=floor(vR.y+.5);vec4 n1=N2(p*.007),n2=N2(p*.05);
-vec3 a=texture2D(tA,p*.23).rgb,a2=texture2D(tA,p*.061+.3).rgb;vec3 c=a*(.55+a2*4.2);float maj=1.-smoothstep(1.5,2.5,cl);
+vec3 a=texture2D(tA,p*.23).rgb,a2=texture2D(tA,p*.061+.3).rgb;vec3 c=a*(.55+a2*4.2);float maj=1.-smoothstep(1.5,2.5,cl);c*=1.18;
 c*=mix(mix(1.55,2.1,n1.r),mix(1.35,1.7,n1.g),maj)*vec3(1.06,1.,.93);
+{vec2 mh=vec2(mod(vU.x+hw*7.,46.)-23.,vU.y-hw*.45*(fract(floor((vU.x+hw*7.)/46.)*.618)>.5?1.:-1.));float md=length(mh);if(cl<4.&&md<.42){float rg=step(.31,md);c=mix(vec3(.11,.105,.1)*(1.+.5*step(.5,fract(mh.x*9.))*step(.5,fract(mh.y*9.))),vec3(.33,.32,.3),rg);}}
 float pt=smoothstep(.66,.68,N2(p*.021+.5).b);c*=mix(1.,.76,pt);float crk=1.-smoothstep(.0,.018,abs(N2(p*.035).a-.5));c*=1.-crk*.16*(1.-maj*.7);
 float lane=hw>4.6?3.4:hw;float tr=abs(fract(ac/max(lane,1.)*1.)-.5);c*=mix(.9,1.03,smoothstep(.05,.3,abs(tr-.22)));
 vec3 sd=texture2D(tS,p*.3).rgb*vec3(1.08,1.06,.98);float e=smoothstep(hw-mix(1.1,.55,maj),hw+.05,ac+(n2.r-.5)*1.3);float jn=step(2.5,vR.z);e*=1.-jn;float dust=max(e*.85,smoothstep(.52,.8,n1.b)*mix(.42,.12,maj));c=mix(c,sd,dust);
@@ -83,10 +89,10 @@ if(k==2.)q=step(fract(vU.y/1.1),.5)*step(ac,hw-.5)*.92;
 c=mix(c,paint,q*wear*.88);diffuseColor.rgb=c;gRough=mix(.96,.72,maj)-uWet*.45*(1.-e);vec3 nn=texture2D(tN,p*.23).xyz-.5;gN=vec3(nn.x,0.,-nn.y)*.7;` });
 }
 export function groundMaterial() {
-  return patch({ roughness: 1 }, { key: 'gnd', uniforms: { tM: { value: groundMap }, tS: { value: tex.sand }, tN: { value: tex.sandN }, tG: { value: tex.grass } }, head: 'uniform sampler2D tM,tS,tN,tG;',
+  return patch({ roughness: 1 }, { key: 'gnd', uniforms: { tM: { value: groundMap }, tS: { value: tex.sand }, tN: { value: tex.sandN }, tG: { value: tex.grass }, tK: { value: colourMap } }, head: 'uniform sampler2D tM,tS,tN,tG,tK;',
     frag: `vec2 p=vW.xz;vec4 m=texture2D(tM,(p+3072.)/6144.);if(m.r>.503)discard;vec4 n=N2(p*.006),k=N2(p*.043);
-vec3 s=texture2D(tS,p*.21).rgb,s2=texture2D(tS,p*.037).rgb,g=texture2D(tG,p*.27).rgb;vec3 c=mix(s,s2,.4)*mix(vec3(1.12,1.08,.98),vec3(.98,1.,.97),n.r);c=mix(c,c*vec3(.8,.78,.76),m.b*.55);
-float gr=smoothstep(.49,.52,m.g+(k.r-.5)*.03)*.92+smoothstep(.56,.74,n.g*.7+k.g*.4)*.55*(1.-m.b*.8);c=mix(c,g*vec3(.78,1.02,.5)*(.75+k.b*.5),clamp(gr,0.,1.));diffuseColor.rgb=c;vec3 nn=texture2D(tN,p*.21).xyz-.5;gN=vec3(nn.x,0.,-nn.y)*.8;` });
+vec3 s=texture2D(tS,p*.21).rgb,s2=texture2D(tS,p*.037).rgb,g=texture2D(tG,p*.27).rgb;vec3 c=mix(s,s2,.4)*mix(vec3(1.12,1.08,.98),vec3(.98,1.,.97),n.r);vec3 sat=texture2D(tK,(p+3072.)/6144.).rgb;c=mix(c,c*vec3(.8,.78,.76),m.b*.35);c*=mix(1.,clamp(sat.r*2.,.45,1.5),.75)*mix(vec3(1.),vec3(.6+sat.b*.8,1.,1.4-sat.b*.8),.5);
+float gr=smoothstep(.49,.52,m.g+(k.r-.5)*.03)*.92+smoothstep(.2,.62,sat.g+(n.g-.5)*.3+(k.g-.5)*.35)*.9;c=mix(c,g*vec3(.78,1.02,.5)*(.75+k.b*.5),clamp(gr,0.,1.));diffuseColor.rgb=c;vec3 nn=texture2D(tN,p*.21).xyz-.5;gN=vec3(nn.x,0.,-nn.y)*.8;` });
 }
 export function pavingMaterial() {
   return patch({ roughness: .92, side: THREE.DoubleSide }, { key: 'pave', uniforms: { tP: { value: tex.paver }, tN: { value: tex.paverN }, tG: { value: tex.grass }, tC: { value: tex.concrete } }, vhead: 'attribute vec2 aU;attribute vec4 aR;varying vec2 vU;varying float vK;', vert: 'vU=aU;vK=aR.x;', head: 'uniform sampler2D tP,tN,tG,tC;varying vec2 vU;varying float vK;',
