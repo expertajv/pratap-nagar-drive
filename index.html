@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Pratap Nagar Drive</title>
+<meta name="claude:search" content="A 3D open world driving and exploring game set in Pratap Nagar, Jaipur, built from real map data: 40,000 buildings with measured heights, real roads, flyovers, shop names, bus stops, parks, the Dravyavati River and the airport. Drive a hatchback, SUV, sedan, auto rickshaw, motorcycle or city bus through Indian traffic, walk around, follow GPS routes and find named places, by day or night.">
+<link rel="icon" href="data:,">
+<meta name="description" content="Drive and explore the real Pratap Nagar, Jaipur in 3D: real roads, buildings, shop names, flyovers and the river, in your browser.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rozha+One&family=Mukta:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light;--ink:#2a1713;--paper:#fbf1e0;--pink:#b8452f;--deep:#7d2a1f;--blue:#1a47b8;--line:rgba(42,23,19,.22)}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;overflow:hidden;background:var(--deep);color:var(--ink);font:500 17px/1.4 Mukta,"Segoe UI",sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;outline:0}
+button{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:2px 14px;cursor:pointer}
+button:hover{border-color:var(--ink)}button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+h1,h2{font-family:"Rozha One",Georgia,serif;font-weight:400;margin:0;line-height:1}[hidden]{display:none!important}
+#menu{position:fixed;inset:0 auto 0 0;width:min(480px,100%);background:var(--pink);color:var(--paper);padding:clamp(20px,4vh,44px) clamp(18px,3vw,40px);display:flex;flex-direction:column;gap:16px;overflow-y:auto;touch-action:pan-y}
+#menu button{color:var(--ink)}#menu button[aria-pressed=true]{color:#fff}
+#menu h1{font-size:clamp(44px,8vh,72px)}#menu h1 span{display:block;font-size:.5em;margin-bottom:.25em}#menu p{margin:0;max-width:44ch;text-wrap:pretty}
+#cars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#cars button{text-align:left;padding:8px 12px;line-height:1.25}#cars b{display:block;font-size:18px}#cars span{font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row label{display:flex;gap:10px;align-items:center;flex:1 1 200px}input[type=range]{flex:1;accent-color:var(--blue);height:32px}
+#paints button{width:44px;padding:0;border-radius:50%;background:var(--c);border:2px solid rgba(255,255,255,.4)}#paints button[aria-pressed=true]{background:var(--c);border:4px solid #fff;box-shadow:0 0 0 2px var(--blue)}
+#go{background:var(--blue);border-color:var(--blue);color:#fff!important;font-size:24px;font-weight:700;min-height:64px}#go:hover{background:#2358d8}#go:disabled{background:#6d2a20;border-color:#6d2a20;color:#f0d0c0!important;cursor:default}
+#bar{height:6px;background:rgba(0,0,0,.25);border-radius:3px}#bar i{display:block;height:100%;width:0;background:var(--paper);border-radius:3px}
+#menu small{font-size:14px}#menu a{color:inherit}
+#hud{position:fixed;inset:0;pointer-events:none}#hud button{pointer-events:auto}
+#where{position:absolute;left:16px;top:16px;background:var(--paper);border-radius:6px;padding:8px 16px 9px;max-width:min(340px,calc(100% - 200px))}#where b{display:block;font-size:22px;line-height:1.15}#where span{font-size:15px}
+#turn{position:absolute;top:16px;left:50%;transform:translateX(-50%);background:var(--blue);color:#fff;border-radius:6px;padding:8px 18px;font-size:20px;font-weight:700;display:flex;gap:12px;align-items:center;max-width:320px}#turn svg{width:32px;height:32px;flex:none}
+#mini{position:absolute;right:16px;top:16px;width:184px;height:184px;border-radius:50%;border:5px solid var(--paper);background:#d9c6a6;pointer-events:auto;cursor:pointer}
+#dash{position:absolute;right:18px;bottom:16px;background:var(--paper);border-radius:8px;padding:6px 18px 8px;text-align:right;font-variant-numeric:tabular-nums;min-width:150px}#spd{font-size:60px;font-weight:700;line-height:1}#dash em{font-style:normal;font-size:15px}#gear{font-weight:700;font-size:20px;float:left;margin-top:30px}#rpm{height:5px;background:var(--line);border-radius:3px}#rpm i{display:block;height:100%;width:0;background:var(--pink);border-radius:3px}
+#tools{position:absolute;left:16px;bottom:16px;display:flex;gap:8px;flex-wrap:wrap;max-width:calc(100% - 210px)}#tools button{font-size:15px}
+#toast{position:absolute;left:50%;top:24%;transform:translate(-50%,-10px);background:var(--pink);color:var(--paper);border-radius:8px;padding:12px 26px;text-align:center;opacity:0;transition:.35s;max-width:90%}#toast.on{opacity:1;transform:translate(-50%,0)}#toast b{display:block;font:400 30px/1.1 "Rozha One",serif}
+#hint{position:absolute;left:50%;bottom:20%;transform:translateX(-50%);background:var(--paper);border-radius:6px;padding:6px 16px}
+#big{position:fixed;inset:0;background:var(--paper)}#big canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}#side{position:absolute;left:16px;top:16px;bottom:16px;width:min(300px,calc(100% - 32px));background:var(--paper);border-radius:8px;border:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}#side h2{font-size:30px;padding:14px 16px 4px}#side p{margin:0;padding:0 16px 10px;font-size:15px}#side ul{list-style:none;margin:0;padding:0 8px 8px;overflow-y:auto;flex:1;touch-action:pan-y}#side li button{width:100%;text-align:left;border-color:transparent;font-size:16px}#side li button.f::after{content:" ✓";color:var(--blue);font-weight:700}#pickd{position:absolute;right:16px;bottom:16px;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:12px 16px;display:grid;gap:8px}#mx{position:absolute;right:16px;top:16px}
+#touch{position:absolute;inset:auto 0 84px;display:none;justify-content:space-between;padding:0 14px}#touch div{display:flex;gap:10px;align-items:flex-end}#touch button{width:72px;height:72px;border-radius:50%;padding:0;opacity:.85;touch-action:none}.touch #touch{display:flex}.touch #tools .k{display:none}
+@media(max-width:720px){#mini{width:112px;height:112px;right:10px;top:10px}#where{left:10px;top:10px;max-width:calc(100% - 140px)}#where b{font-size:18px}#turn{top:130px;font-size:17px}#spd{font-size:40px}#gear{margin-top:14px}#dash{min-width:112px;padding:4px 12px 6px}#side{bottom:auto;height:42%}#menu h1{font-size:42px}.touch #tools{top:132px;bottom:auto;right:10px;left:auto;flex-direction:column;max-width:none}.touch #tools button{font-size:14px;padding:0 10px}.touch #dash{left:10px;right:auto;bottom:112px}#touch{bottom:20px!important}#turn{left:10px;transform:none;top:86px;max-width:calc(100% - 150px)}}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script></head>
+<body>
+<canvas id="gl" tabindex="0" aria-label="3D view of Pratap Nagar"></canvas>
+<div id="hud" hidden>
+ <div id="where"><b id="road">Pratap Nagar</b><span id="area"></span></div>
+ <div id="turn" hidden><svg viewBox="0 0 32 32" aria-hidden="true"><path id="tarrow" d="M16 3l9 11h-6v15h-6V14H7z" fill="currentColor"/></svg><span id="ttext"></span></div>
+ <canvas id="mini" width="368" height="368" role="button" aria-label="Open the map"></canvas>
+ <div id="toast" role="status"><span id="t1"></span><b id="t2"></b></div>
+ <div id="hint" hidden></div>
+ <div id="touch"><div><button data-k="KeyA">Left</button><button data-k="KeyD">Right</button></div><div><button data-k="KeyS">Brake</button><button data-k="KeyW">Go</button></div></div>
+ <div id="tools"><button id="bcam">Camera<span class="k"> (C)</span></button><button id="bout">Get out<span class="k"> (F)</span></button><button id="bmap">Map<span class="k"> (M)</span></button><button id="bhorn">Horn<span class="k"> (H)</span></button><button id="btime">Time<span class="k"> (T)</span></button><button id="bmenu">Menu<span class="k"> (Esc)</span></button></div>
+ <div id="dash"><div id="gear">1</div><div id="spd">0</div><em>km/h</em><div id="rpm"><i></i></div></div>
+</div>
+<div id="big" hidden><canvas id="bigc"></canvas><div id="side"><h2>Pratap Nagar</h2><p id="found"></p><ul id="list"></ul></div><button id="mx">Close map</button><div id="pickd" hidden><b id="pname"></b><button id="proute">Show me the way</button><button id="pgo">Take me there now</button></div></div>
+<div id="menu">
+ <h1><span lang="hi">प्रताप नगर</span>Pratap Nagar</h1>
+ <p id="intro">Real roads, more than 40,000 real buildings at their measured heights, and real shop names. Drive it, or get out and walk.</p>
+ <div id="cars" role="group" aria-label="Vehicle"></div>
+ <div id="paints" class="row" role="group" aria-label="Paint"></div>
+ <button id="go" disabled>Loading</button>
+ <div id="bar"><i></i></div><small id="load">Fetching the city</small>
+ <div class="row"><label>Time <input id="hour" type="range" min="0" max="24" step=".25"><span id="hourt"></span></label><button id="flow" aria-pressed="true">Clock runs</button></div>
+ <div class="row"><label>Traffic <input id="traf" type="range" min="0" max="110" step="10"></label><label>Sound <input id="vol" type="range" min="0" max="1" step=".05"></label></div>
+ <div class="row" id="qual" role="group" aria-label="Graphics"></div>
+ <small>W A S D or arrows drive. Space handbrake. C camera. F get out, or into any parked vehicle. M map. H horn. L lights. T time. R back on the road. A gamepad works too.</small>
+ <small>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). Buildings and places: <a href="https://overturemaps.org">Overture Maps</a>, Microsoft, and Google Open Buildings (CC BY 4.0). Textures: Poly Haven (CC0). Facades, colours, trees and street details are imagined.</small>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body></html>

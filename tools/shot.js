@@ -1,0 +1,13 @@
+// Headless screenshots: deno run -A tools/shot.js outdir 'name|js to run|frames' ...
+import puppeteer from 'npm:puppeteer-core@23.10.0';
+const [out, ...jobs] = Deno.args, prof = await Deno.makeTempDir();
+const b = await puppeteer.launch({ executablePath: '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', headless: true, userDataDir: prof, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--window-size=1280,760'], defaultViewport: Deno.env.get('PHONE') ? { width: 390, height: 780, isMobile: true, hasTouch: true } : { width: 1280, height: 720 } });
+addEventListener('unhandledrejection', e => { console.log('FAILED', e.reason); b.process()?.kill('SIGKILL'); Deno.exit(1); }); // never leave a hidden browser behind
+setTimeout(() => { console.log('TIME LIMIT'); b.process()?.kill('SIGKILL'); Deno.exit(1); }, 50000);
+const p = await b.newPage(); await p.evaluateOnNewDocument(m => {  }, Deno.env.get('MAP') || ''); p.on('console', m => { const t = m.text(); if (m.type() === 'error' || m.type() === 'warn' || t.startsWith('>')) console.log(m.type(), t.slice(0, 1800)); }); p.on('pageerror', e => console.log('PAGEERR', String(e.stack || e).slice(0, 900)));
+const t0 = Date.now(); await p.goto('http://localhost:8791/', { waitUntil: 'domcontentloaded' });
+try { await p.waitForFunction(() => !document.getElementById('go').disabled || document.getElementById('load').textContent.includes('could not'), { timeout: 45000 }); } catch { console.log('load timeout', await p.evaluate(() => document.getElementById('load').textContent)); }
+console.log('loaded in', Date.now() - t0, 'ms', await p.evaluate(() => { const g = __g.renderer.getContext(), e = g.getExtension('WEBGL_debug_renderer_info'); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : ''; }));
+console.log(await p.evaluate(() => __g.laps.join(', ')));
+for (const j of jobs) { const [n, js, f = '60'] = j.split('|'); const r = await p.evaluate(async (js, f) => { const v = await (0, eval)(`(async()=>{${js}})()`); let c = 0; const t = performance.now(); await new Promise(r => { const k = () => ++c >= f ? r() : requestAnimationFrame(k); requestAnimationFrame(k); }); return { v, fps: +(f / (performance.now() - t) * 1000).toFixed(1), calls: __g.renderer.info.render.calls, tris: __g.renderer.info.render.triangles }; }, js, +f); console.log(n, JSON.stringify(r)); await p.screenshot({ path: `${out}/${n}.jpg`, type: 'jpeg', quality: 86 }); }
+b.process()?.kill('SIGKILL'); await Deno.remove(prof, { recursive: true }).catch(() => { }); Deno.exit();
